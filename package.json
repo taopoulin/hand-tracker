@@ -1,0 +1,11 @@
+{
+  "name": "hand-tracker",
+  "private": true,
+  "workspaces": ["apps/*", "packages/*"],
+  "scripts": {
+    "dev:web": "npm run dev -w web",
+    "dev:server": "npm run dev -w server",
+    "dev:receiver": "npm run dev -w receiver",
+    "build:web": "npm run build -w web"
+  }
+}
