@@ -1,11 +1,21 @@
 {
-  "name": "hand-tracker",
-  "private": true,
-  "workspaces": ["apps/*", "packages/*"],
+  "name": "web",
+  "version": "1.0.0",
   "scripts": {
-    "dev:web": "npm run dev -w web",
-    "dev:server": "npm run dev -w server",
-    "dev:receiver": "npm run dev -w receiver",
-    "build:web": "npm run build -w web"
+    "dev": "next dev -H 0.0.0.0 -p 3000",
+    "build": "next build",
+    "start": "next start -H 0.0.0.0 -p 3000"
+  },
+  "dependencies": {
+    "next": "^14.2.0",
+    "react": "^18.3.0",
+    "react-dom": "^18.3.0",
+    "socket.io-client": "^4.7.5"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "@types/react": "^18.3.0",
+    "@types/react-dom": "^18.3.0",
+    "typescript": "^5.4.0"
   }
 }
