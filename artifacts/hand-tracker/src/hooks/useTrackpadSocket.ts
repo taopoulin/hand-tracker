@@ -49,7 +49,10 @@ export function useTrackpadSocket(): TrackpadHook {
     cleanup();
     setStatus("connecting");
 
-    const socket = io(window.location.origin, {
+    // VITE_RELAY_URL lets the Vercel build point at the Replit relay.
+    // Falls back to same-origin so local dev keeps working.
+    const relayUrl = import.meta.env.VITE_RELAY_URL ?? window.location.origin;
+    const socket = io(relayUrl, {
       path: "/ws/socket.io",
       reconnection: false,
     });
@@ -115,7 +118,8 @@ export function useTrackpadSocket(): TrackpadHook {
     setStatus("generating");
     setError("");
     try {
-      const res = await fetch("/api/room-code");
+      const relayBase = import.meta.env.VITE_RELAY_URL ?? window.location.origin;
+      const res = await fetch(`${relayBase}/api/room-code`);
       if (!res.ok) throw new Error();
       const { code: c } = (await res.json()) as { code: string };
       setCode(c);
