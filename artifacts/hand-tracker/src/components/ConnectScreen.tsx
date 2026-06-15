@@ -5,27 +5,32 @@ import type { ConnectionStatus, DeviceRole } from "../hooks/useTrackpadSocket";
 interface ConnectScreenProps {
   status: ConnectionStatus;
   code: string;
+  token: string;
   role: DeviceRole | null;
   error: string;
   onGenerateCode: () => void;
-  onJoinWithCode: (code: string) => void;
+  onJoinWithCode: (code: string, token: string) => void;
 }
 
 export function ConnectScreen({
-  status,
-  code,
-  role,
-  error,
-  onGenerateCode,
-  onJoinWithCode,
+  status, code, token, role, error, onGenerateCode, onJoinWithCode,
 }: ConnectScreenProps) {
-  const [inputCode, setInputCode] = useState("");
+  const [copied, setCopied] = useState(false);
   const origin = window.location.origin;
   const busy = status === "generating" || status === "connecting";
 
-  // ── PC waiting for phone ─────────────────────────────────────────────
-  if (role === "pc" && (status === "waiting-phone" || status === "connecting")) {
-    const phoneUrl = `${origin}?code=${code}`;
+  // Full invite URL — embeds both code and token so the phone auto-joins
+  const inviteUrl = code && token ? `${origin}?code=${code}&token=${token}` : "";
+
+  function copyLink() {
+    navigator.clipboard.writeText(inviteUrl).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    });
+  }
+
+  // ── PC waiting screen ──────────────────────────────────────────────────────
+  if (role === "pc" && (status === "waiting-phone" || status === "connecting" || status === "generating")) {
     return (
       <main className="connect">
         <div className="connect__card">
@@ -36,30 +41,32 @@ export function ConnectScreen({
 
           <h1 className="connect__title">Waiting for phone…</h1>
           <p className="connect__subtitle">
-            Scan the code or enter <strong>{code}</strong> on your phone.
+            Scan the QR or send the link to your phone.
           </p>
 
-          <div className="connect__qr">
-            <QRCodeSVG
-              value={phoneUrl}
-              size={160}
-              bgColor="transparent"
-              fgColor="#f5f5f5"
-              level="M"
-            />
-          </div>
+          {inviteUrl && (
+            <div className="connect__qr">
+              <QRCodeSVG value={inviteUrl} size={160} bgColor="transparent" fgColor="#f5f5f5" level="M" />
+            </div>
+          )}
 
-          <div className="connect__big-code">{code}</div>
+          <div className="connect__big-code">{code || "…"}</div>
 
-          <p className="connect__hint" style={{ marginTop: 12, textAlign: "center" }}>
-            Open <a className="connect__link" href={phoneUrl}>{origin}</a> on your phone
+          {inviteUrl && (
+            <button className="connect__copy-btn" onClick={copyLink}>
+              {copied ? "✓ Copied!" : "Copy invite link"}
+            </button>
+          )}
+
+          <p className="connect__hint" style={{ marginTop: 14, textAlign: "center", fontSize: "0.78rem" }}>
+            The link includes a secret token — only your phone can join.
           </p>
         </div>
       </main>
     );
   }
 
-  // ── Main connect screen ──────────────────────────────────────────────
+  // ── Main / phone entry screen ──────────────────────────────────────────────
   return (
     <main className="connect">
       <div className="connect__card">
@@ -76,59 +83,32 @@ export function ConnectScreen({
         {/* PC side */}
         <div className="connect__section">
           <p className="connect__label">On your PC</p>
-          <button
-            className="connect__button"
-            onClick={onGenerateCode}
-            disabled={busy}
-          >
+          <button className="connect__button" onClick={onGenerateCode} disabled={busy}>
             {status === "generating" ? "Generating…" : "Generate Code"}
           </button>
         </div>
 
         <div className="connect__divider">or</div>
 
-        {/* Phone side */}
+        {/* Phone side — token is embedded in the invite URL; phone auto-joins via QR scan */}
         <div className="connect__section">
-          <p className="connect__label">On your phone — enter PC code</p>
-          <div className="connect__key-row">
-            <input
-              className="connect__input connect__input--key"
-              type="text"
-              placeholder="e.g. BJFRBM"
-              maxLength={8}
-              value={inputCode}
-              onChange={(e) => setInputCode(e.target.value.toUpperCase())}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") onJoinWithCode(inputCode);
-              }}
-            />
-            <button
-              className="connect__toggle"
-              onClick={() => onJoinWithCode(inputCode)}
-              disabled={busy}
-            >
-              Join
-            </button>
-          </div>
+          <p className="connect__label">On your phone — use the invite link or QR from the PC</p>
+          <p className="connect__hint" style={{ fontSize: "0.8rem", color: "rgba(255,255,255,0.4)", marginTop: 4 }}>
+            For security, joining requires the secret link generated by the PC.
+            Open the invite link on your phone and it will connect automatically.
+          </p>
         </div>
 
         {error && <p className="connect__error">{error}</p>}
 
-        {/* QR for quick phone access */}
+        {/* QR to open app on phone (lands on home, not auto-join) */}
         <section className="connect__steps">
           <h2 className="connect__steps-title">Open on your phone</h2>
           <p className="connect__web-url">
-            Same Wi‑Fi: scan or open{" "}
-            <a className="connect__link" href={origin}>{origin}</a>
+            Scan to open the app, then wait for the PC invite link.
           </p>
           <div className="connect__qr">
-            <QRCodeSVG
-              value={origin}
-              size={140}
-              bgColor="transparent"
-              fgColor="#f5f5f5"
-              level="M"
-            />
+            <QRCodeSVG value={origin} size={140} bgColor="transparent" fgColor="#f5f5f5" level="M" />
           </div>
         </section>
       </div>

@@ -10,7 +10,7 @@ const DEFAULT_SENSITIVITY = 1.5;
 
 function App() {
   const {
-    status, code, role, error, cursor, lastClick,
+    status, code, token, role, error, cursor, lastClick,
     generateCode, joinWithCode, disconnect,
     sendMove, sendClick, sendScroll,
     isReady,
@@ -28,14 +28,16 @@ function App() {
     localStorage.setItem(SENSITIVITY_KEY, String(sensitivity));
   }, [sensitivity]);
 
-  // Auto-join if phone scanned QR with ?code=XXXX
+  // Auto-join when phone opens the invite link (?code=XXX&token=YYY)
   useEffect(() => {
+    if (status !== "idle") return;
     const params = new URLSearchParams(window.location.search);
-    const codeParam = params.get("code");
-    if (codeParam && status === "idle") joinWithCode(codeParam);
+    const c = params.get("code");
+    const t = params.get("token");
+    if (c && t) joinWithCode(c, t);
   }, []);
 
-  // ── PC receiver view ───────────────────────────────────────────────
+  // ── PC receiver view ───────────────────────────────────────────────────────
   if (role === "pc" && status !== "idle") {
     return (
       <PCReceiver
@@ -48,8 +50,8 @@ function App() {
     );
   }
 
-  // ── Phone trackpad view ────────────────────────────────────────────
-  if (role === "phone" && (status === "connected" || status === "waiting-phone" || status === "connecting")) {
+  // ── Phone trackpad view ────────────────────────────────────────────────────
+  if (role === "phone" && status !== "idle") {
     return (
       <main className="session">
         <Toolbar
@@ -73,11 +75,12 @@ function App() {
     );
   }
 
-  // ── Connect / home screen ──────────────────────────────────────────
+  // ── Connect / home screen ──────────────────────────────────────────────────
   return (
     <ConnectScreen
       status={status}
       code={code}
+      token={token}
       role={role}
       error={error}
       onGenerateCode={generateCode}

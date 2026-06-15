@@ -1,15 +1,20 @@
 import { Router } from "express";
-import { generateCode, rooms } from "../socket";
+import { generateRoom, rooms } from "../socket";
 
 const router = Router();
 
-// PC calls this to get a fresh pairing code
+/**
+ * PC calls this once to get a fresh code + secret token.
+ * The token is returned only here — never again. Store it in the URL / QR.
+ */
 router.get("/room-code", (_req, res) => {
-  const code = generateCode();
-  res.json({ code });
+  const { code, token } = generateRoom();
+  res.json({ code, token });
 });
 
-// Optional: check if a code is still valid before the phone tries to join
+/**
+ * Lightweight status check — does NOT expose the token.
+ */
 router.get("/room/:code", (req, res) => {
   const code = req.params.code.trim().toUpperCase();
   if (!rooms.has(code)) {
@@ -17,11 +22,7 @@ router.get("/room/:code", (req, res) => {
     return;
   }
   const room = rooms.get(code)!;
-  res.json({
-    code,
-    pcConnected: !!room.pc,
-    phoneConnected: !!room.phone,
-  });
+  res.json({ code, pcConnected: !!room.pc, phoneConnected: !!room.phone });
 });
 
 export default router;

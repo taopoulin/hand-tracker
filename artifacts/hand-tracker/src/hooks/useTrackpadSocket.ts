@@ -10,18 +10,18 @@ export type ConnectionStatus =
   | "disconnected";
 
 export type DeviceRole = "pc" | "phone";
-
 export interface CursorPos { x: number; y: number }
 
 export interface TrackpadHook {
   status: ConnectionStatus;
   code: string;
+  token: string;
   role: DeviceRole | null;
   error: string;
   cursor: CursorPos;
-  lastClick: string;        // "left" | "right" | ""
+  lastClick: string;
   generateCode: () => void;
-  joinWithCode: (code: string) => void;
+  joinWithCode: (code: string, token: string) => void;
   disconnect: () => void;
   sendMove: (dx: number, dy: number) => void;
   sendClick: (button: string) => void;
@@ -30,51 +30,41 @@ export interface TrackpadHook {
 }
 
 export function useTrackpadSocket(): TrackpadHook {
-  const [status, setStatus] = useState<ConnectionStatus>("idle");
-  const [code, setCode] = useState("");
-  const [role, setRole] = useState<DeviceRole | null>(null);
-  const [error, setError] = useState("");
-  const [cursor, setCursor] = useState<CursorPos>({ x: 50, y: 50 }); // % of screen
+  const [status, setStatus]       = useState<ConnectionStatus>("idle");
+  const [code, setCode]           = useState("");
+  const [token, setToken]         = useState("");
+  const [role, setRole]           = useState<DeviceRole | null>(null);
+  const [error, setError]         = useState("");
+  const [cursor, setCursor]       = useState<CursorPos>({ x: 50, y: 50 });
   const [lastClick, setLastClick] = useState("");
-  const socketRef = useRef<Socket | null>(null);
-  // Use refs for cursor so move handler doesn't re-close over stale state
-  const cursorRef = useRef<CursorPos>({ x: 50, y: 50 });
+  const socketRef  = useRef<Socket | null>(null);
+  const cursorRef  = useRef<CursorPos>({ x: 50, y: 50 });
 
   function cleanup() {
     socketRef.current?.disconnect();
     socketRef.current = null;
   }
 
-  function connectSocket(roomCode: string, deviceRole: DeviceRole) {
+  function connectSocket(roomCode: string, roomToken: string, deviceRole: DeviceRole) {
     cleanup();
     setStatus("connecting");
 
-    // VITE_RELAY_URL lets the Vercel build point at the Replit relay.
-    // Falls back to same-origin so local dev keeps working.
     const relayUrl = import.meta.env.VITE_RELAY_URL ?? window.location.origin;
-    const socket = io(relayUrl, {
-      path: "/ws/socket.io",
-      reconnection: false,
-    });
+    const socket = io(relayUrl, { path: "/ws/socket.io", reconnection: false });
     socketRef.current = socket;
 
     socket.on("connect", () => {
-      socket.emit("join-room", { code: roomCode, role: deviceRole });
+      socket.emit("join-room", { code: roomCode, token: roomToken, role: deviceRole });
     });
 
     socket.on("joined", () => {
       setStatus(deviceRole === "pc" ? "waiting-phone" : "connecting");
     });
 
-    socket.on("peer-connected", () => {
-      setStatus("connected");
-    });
+    socket.on("peer-connected", () => setStatus("connected"));
+    socket.on("peer-disconnected", () => setStatus("disconnected"));
 
-    socket.on("peer-disconnected", () => {
-      setStatus("disconnected");
-    });
-
-    // ── PC receives events from phone ──────────────────────────────
+    // PC: receive cursor/click events from phone
     socket.on("move", ({ dx, dy }: { dx: number; dy: number }) => {
       const W = window.innerWidth  || 1280;
       const H = window.innerHeight || 800;
@@ -91,13 +81,12 @@ export function useTrackpadSocket(): TrackpadHook {
       setTimeout(() => setLastClick(""), 300);
     });
 
-    // ──────────────────────────────────────────────────────────────
-
     socket.on("error", (msg: string) => {
       setError(msg);
       cleanup();
       setStatus("idle");
       setCode("");
+      setToken("");
       setRole(null);
     });
 
@@ -106,6 +95,7 @@ export function useTrackpadSocket(): TrackpadHook {
       cleanup();
       setStatus("idle");
       setCode("");
+      setToken("");
       setRole(null);
     });
 
@@ -121,29 +111,35 @@ export function useTrackpadSocket(): TrackpadHook {
       const relayBase = import.meta.env.VITE_RELAY_URL ?? window.location.origin;
       const res = await fetch(`${relayBase}/api/room-code`);
       if (!res.ok) throw new Error();
-      const { code: c } = (await res.json()) as { code: string };
+      const { code: c, token: t } = (await res.json()) as { code: string; token: string };
       setCode(c);
+      setToken(t);
       setRole("pc");
-      connectSocket(c, "pc");
+      connectSocket(c, t, "pc");
     } catch {
       setError("Could not reach the server.");
       setStatus("idle");
     }
   }, []);
 
-  const joinWithCode = useCallback((inputCode: string) => {
+  // Phone calls this after reading ?code=XXX&token=YYY from the URL
+  const joinWithCode = useCallback((inputCode: string, inputToken: string) => {
     const c = inputCode.trim().toUpperCase();
+    const t = inputToken.trim();
     if (!c || c.length < 4) { setError("Enter the code shown on the PC."); return; }
+    if (!t)                  { setError("Missing session token. Use the link or QR from the PC."); return; }
     setError("");
     setCode(c);
+    setToken(t);
     setRole("phone");
-    connectSocket(c, "phone");
+    connectSocket(c, t, "phone");
   }, []);
 
   const disconnect = useCallback(() => {
     cleanup();
     setStatus("idle");
     setCode("");
+    setToken("");
     setRole(null);
     setError("");
     cursorRef.current = { x: 50, y: 50 };
@@ -155,7 +151,7 @@ export function useTrackpadSocket(): TrackpadHook {
   const sendScroll = useCallback((dx: number, dy: number) => { socketRef.current?.emit("scroll", { dx, dy }); }, []);
 
   return {
-    status, code, role, error, cursor, lastClick,
+    status, code, token, role, error, cursor, lastClick,
     generateCode, joinWithCode, disconnect,
     sendMove, sendClick, sendScroll,
     isReady: status === "connected",

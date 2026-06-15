@@ -3,112 +3,117 @@ Hand Tracker — PC Receiver
 Connects to the relay server and controls the real OS mouse.
 
 Usage:
-  python receiver.py                  # auto-generates a code
-  python receiver.py ABC123           # join with an existing code
+  python receiver.py                  # auto-generates a code + token
   python receiver.py --relay https://your-relay.replit.app
 
 Requirements:
-  pip install python-socketio[client] pyautogui requests
+  pip install pyautogui "python-socketio[client]" requests
 """
 
 import argparse
 import sys
-import threading
-import time
 
 try:
     import pyautogui
 except ImportError:
-    print("Missing: pip install pyautogui")
+    print("Missing dependency: pip install pyautogui")
     sys.exit(1)
 
 try:
     import socketio
 except ImportError:
-    print("Missing: pip install python-socketio[client]")
+    print("Missing dependency: pip install 'python-socketio[client]'")
     sys.exit(1)
 
 try:
     import requests
 except ImportError:
-    print("Missing: pip install requests")
+    print("Missing dependency: pip install requests")
     sys.exit(1)
 
 
-# ── Config ────────────────────────────────────────────────────────────────────
+# ── Config ─────────────────────────────────────────────────────────────────────
 
 DEFAULT_RELAY = "https://60477724-e38b-40ba-8775-5d7c2639f13d-00-3owxdr5qp8mgy.picard.replit.dev"
 
 parser = argparse.ArgumentParser(description="Hand Tracker PC Receiver")
-parser.add_argument("code",    nargs="?",      help="6-letter room code (skips auto-generate)")
 parser.add_argument("--relay", default=DEFAULT_RELAY, help="Relay server URL")
 args = parser.parse_args()
 
 RELAY = args.relay.rstrip("/")
 
 
-# ── Get or generate a room code ───────────────────────────────────────────────
+# ── Fetch code + token from relay ──────────────────────────────────────────────
 
-def generate_code() -> str:
+def get_room() -> tuple[str, str]:
+    """Returns (code, token) for a fresh room."""
     try:
         r = requests.get(f"{RELAY}/api/room-code", timeout=10)
         r.raise_for_status()
-        return r.json()["code"]
+        data = r.json()
+        return data["code"], data["token"]
     except Exception as e:
         print(f"Could not reach relay server at {RELAY}")
         print(f"Error: {e}")
         sys.exit(1)
 
 
-CODE = args.code.strip().upper() if args.code else generate_code()
+CODE, TOKEN = get_room()
 
 
-def print_banner(code: str) -> None:
-    w = 54
+def print_banner(code: str, relay: str) -> None:
+    w = 60
     print("=" * w)
     print("  Hand Tracker — PC Receiver")
     print()
-    print(f"  Room code:  {code}")
+    print(f"  Room code : {code}")
     print()
-    print("  Open the app on your phone and enter this code.")
-    print("  Move the mouse to any corner to STOP (failsafe).")
+    print("  How to connect your phone:")
+    print(f"  Open this URL on your phone:")
+    # Build the invite URL assuming the frontend is on the same origin as the relay
+    # (or Vercel if deployed separately — phone just needs to open the app URL
+    #  with ?code=CODE&token=TOKEN)
+    print(f"  {relay}?code={code}&token={TOKEN}")
+    print()
+    print("  Or open your Vercel app with the same ?code=...&token=... params.")
+    print()
+    print("  Move mouse to any CORNER of the screen to stop (failsafe).")
     print("=" * w)
 
 
-print_banner(CODE)
-
-# ── pyautogui setup ───────────────────────────────────────────────────────────
-
-pyautogui.FAILSAFE = True   # move mouse to corner to abort
-pyautogui.PAUSE    = 0      # no delay between calls (we throttle via network)
+print_banner(CODE, RELAY)
 
 
-# ── Socket.IO client ──────────────────────────────────────────────────────────
+# ── pyautogui ─────────────────────────────────────────────────────────────────
+
+pyautogui.FAILSAFE = True
+pyautogui.PAUSE    = 0
+
+
+# ── Socket.IO ─────────────────────────────────────────────────────────────────
 
 sio = socketio.Client(reconnection=False, logger=False, engineio_logger=False)
-connected = threading.Event()
 
 
 @sio.event
 def connect():
-    sio.emit("join-room", {"code": CODE, "role": "pc"})
+    # Send code + token + role — all three are required by the server
+    sio.emit("join-room", {"code": CODE, "token": TOKEN, "role": "pc"})
 
 
 @sio.on("joined")
 def on_joined(_data):
-    print(f"\nJoined room {CODE}. Waiting for phone to connect…")
+    print(f"\nWaiting for phone to connect…")
 
 
 @sio.on("peer-connected")
 def on_peer_connected(_data):
-    print("Phone connected! Controlling your mouse now.\n")
-    connected.set()
+    print("Phone connected! Your mouse is now being controlled.\n")
 
 
 @sio.on("peer-disconnected")
 def on_peer_disconnected(_data):
-    print("\nPhone disconnected.")
-    connected.clear()
+    print("\nPhone disconnected. Waiting for reconnect…")
 
 
 @sio.on("move")
@@ -116,7 +121,7 @@ def on_move(data):
     try:
         pyautogui.moveRel(data["dx"], data["dy"], duration=0)
     except pyautogui.FailSafeException:
-        print("Failsafe triggered — mouse moved to corner. Exiting.")
+        print("Failsafe triggered. Exiting.")
         sio.disconnect()
 
 
@@ -132,7 +137,6 @@ def on_click(button: str):
 @sio.on("scroll")
 def on_scroll(data):
     try:
-        # pyautogui scroll: positive = up, negative = down
         clicks = -int(data.get("dy", 0) / 30)
         if clicks:
             pyautogui.scroll(clicks)
@@ -142,7 +146,7 @@ def on_scroll(data):
 
 @sio.on("error")
 def on_error(msg: str):
-    print(f"Server error: {msg}")
+    print(f"\nServer rejected connection: {msg}")
     sio.disconnect()
 
 
@@ -151,13 +155,13 @@ def disconnect():
     print("Disconnected from relay.")
 
 
-# ── Connect ───────────────────────────────────────────────────────────────────
+# ── Run ────────────────────────────────────────────────────────────────────────
 
 try:
     sio.connect(RELAY, socketio_path="/ws/socket.io", transports=["websocket"])
     sio.wait()
 except KeyboardInterrupt:
-    print("\nStopped by user.")
+    print("\nStopped.")
     sio.disconnect()
 except Exception as e:
     print(f"Connection failed: {e}")
