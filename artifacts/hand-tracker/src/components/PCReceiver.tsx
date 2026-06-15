@@ -1,19 +1,22 @@
+import { QRCodeSVG } from "qrcode.react";
 import type { ConnectionStatus, CursorPos } from "../hooks/useTrackpadSocket";
 
 interface PCReceiverProps {
   status: ConnectionStatus;
   code: string;
+  token: string;
   cursor: CursorPos;
   lastClick: string;
   onDisconnect: () => void;
 }
 
-export function PCReceiver({ status, code, cursor, lastClick, onDisconnect }: PCReceiverProps) {
+export function PCReceiver({ status, code, token, cursor, lastClick, onDisconnect }: PCReceiverProps) {
   const isConnected = status === "connected";
+  const inviteUrl = `${window.location.origin}?code=${code}&token=${token}`;
 
   return (
     <div className="pc-receiver">
-      {/* Cursor dot */}
+      {/* Live cursor dot — only when phone is connected */}
       {isConnected && (
         <div
           className={[
@@ -26,33 +29,38 @@ export function PCReceiver({ status, code, cursor, lastClick, onDisconnect }: PC
         />
       )}
 
-      {/* HUD overlay */}
+      {/* Top HUD */}
       <div className="pc-hud">
         <div className="pc-hud__left">
           <span className={`pc-hud__dot ${isConnected ? "pc-hud__dot--on" : "pc-hud__dot--wait"}`} />
           <span className="pc-hud__label">
-            {isConnected ? "Phone connected" : `Waiting for phone — code: ${code}`}
+            {isConnected ? "Phone connected — touch your phone to move the cursor" : "Waiting for phone…"}
           </span>
         </div>
-        <button className="pc-hud__disconnect" onClick={onDisconnect}>
-          Disconnect
-        </button>
+        <button className="pc-hud__disconnect" onClick={onDisconnect}>Disconnect</button>
       </div>
 
-      {/* Centre placeholder while waiting */}
+      {/* Waiting: show QR */}
       {!isConnected && (
         <div className="pc-waiting">
+          <p className="pc-waiting__label">Scan with your phone to connect</p>
+          <div className="pc-waiting__qr">
+            <QRCodeSVG
+              value={inviteUrl}
+              size={220}
+              bgColor="transparent"
+              fgColor="#f5f5f5"
+              level="M"
+            />
+          </div>
           <div className="pc-waiting__code">{code}</div>
-          <p className="pc-waiting__hint">
-            Open this app on your phone, tap <strong>Join</strong>, and enter the code above
-          </p>
           <div className="pc-waiting__pulse" aria-hidden="true" />
         </div>
       )}
 
-      {/* Connected hint */}
+      {/* Connected: subtle bottom hint */}
       {isConnected && (
-        <div className="pc-live-hint">Touch your phone to move the cursor</div>
+        <div className="pc-live-hint">Drag to move · Tap to click · Long-press for right click</div>
       )}
     </div>
   );

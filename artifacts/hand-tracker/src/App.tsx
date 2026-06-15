@@ -43,6 +43,7 @@ function App() {
       <PCReceiver
         status={status}
         code={code}
+        token={token}
         cursor={cursor}
         lastClick={lastClick}
         onDisconnect={disconnect}
