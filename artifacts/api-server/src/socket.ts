@@ -2,24 +2,39 @@ import { Server as SocketIOServer } from "socket.io";
 import type { Server as HttpServer } from "node:http";
 import { logger } from "./lib/logger";
 
-const PAIRING_KEY_PATTERN = /^ht_[A-Za-z0-9_-]{20,64}$/;
+const CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // no O/0/I/1 to avoid confusion
+const CODE_TTL_MS = 10 * 60 * 1000; // codes expire after 10 min if nobody joins
 
-function isValidPairingKey(key: string): boolean {
-  return typeof key === "string" && PAIRING_KEY_PATTERN.test(key.trim());
+interface Room {
+  pc: string | null;       // socket id of the PC (receiver)
+  phone: string | null;    // socket id of the phone (controller)
+  createdAt: number;
 }
 
-function maskKey(key: string): string {
-  const k = key.trim();
-  if (k.length <= 10) return "ht_••••";
-  return `${k.slice(0, 5)}••••${k.slice(-3)}`;
-}
+// Exported so the HTTP route can call generateCode() and read activeCodes
+export const rooms = new Map<string, Room>();
 
-interface RoomState {
-  controller: string | null;
-  receiver: string | null;
-}
+export function generateCode(): string {
+  let code: string;
+  do {
+    code = Array.from({ length: 6 }, () =>
+      CHARS[Math.floor(Math.random() * CHARS.length)]
+    ).join("");
+  } while (rooms.has(code));
 
-const rooms = new Map<string, RoomState>();
+  rooms.set(code, { pc: null, phone: null, createdAt: Date.now() });
+
+  // Auto-expire if nobody joins within TTL
+  setTimeout(() => {
+    const r = rooms.get(code);
+    if (r && !r.pc && !r.phone) {
+      rooms.delete(code);
+      logger.info({ code }, "room expired (no one joined)");
+    }
+  }, CODE_TTL_MS);
+
+  return code;
+}
 
 export function setupSocketIO(httpServer: HttpServer): SocketIOServer {
   const io = new SocketIOServer(httpServer, {
@@ -30,79 +45,88 @@ export function setupSocketIO(httpServer: HttpServer): SocketIOServer {
   io.on("connection", (socket) => {
     logger.info({ id: socket.id }, "socket connected");
 
-    socket.on("join", ({ room, role }: { room: string; role: string }) => {
-      const key = typeof room === "string" ? room.trim() : "";
+    // role: "pc" (receiver, sitting at the computer)
+    //       "phone" (controller, the trackpad)
+    socket.on("join-room", ({ code, role }: { code: string; role: "pc" | "phone" }) => {
+      const c = typeof code === "string" ? code.trim().toUpperCase() : "";
 
-      if (!key || !role) {
-        socket.emit("join-error", { message: "Missing pairing key or role." });
+      if (!c || !role) {
+        socket.emit("error", "Missing code or role.");
         return;
       }
 
-      if (!isValidPairingKey(key)) {
-        socket.emit("join-error", {
-          message: "Invalid pairing key. Use the key shown on your PC receiver.",
-        });
+      if (!rooms.has(c)) {
+        socket.emit("error", "Code not found. Ask the PC to generate a new one.");
         return;
       }
 
-      if (role !== "controller" && role !== "receiver") {
-        socket.emit("join-error", { message: "Invalid role." });
+      const room = rooms.get(c)!;
+
+      if (role === "pc" && room.pc && room.pc !== socket.id) {
+        socket.emit("error", "A PC is already connected to this room.");
+        return;
+      }
+      if (role === "phone" && room.phone && room.phone !== socket.id) {
+        socket.emit("error", "A phone is already connected to this room.");
         return;
       }
 
-      if (!rooms.has(key)) rooms.set(key, { controller: null, receiver: null });
-      const r = rooms.get(key)!;
-
-      if (role === "receiver" && r.receiver && r.receiver !== socket.id) {
-        socket.emit("join-error", {
-          message: "A PC receiver is already using this pairing key.",
-        });
-        return;
-      }
-
-      socket.join(key);
-      (socket.data as Record<string, string>).room = key;
+      socket.join(c);
+      (socket.data as Record<string, string>).code = c;
       (socket.data as Record<string, string>).role = role;
-      r[role as "controller" | "receiver"] = socket.id;
+      room[role] = socket.id;
 
-      socket.emit("join-ok", { role });
-      socket.to(key).emit("peer-joined", { role });
+      socket.emit("joined", { role, code: c });
 
-      if (role === "controller" && r.receiver) {
-        socket.emit("peer-joined", { role: "receiver" });
+      // Tell the peer the other side is here
+      socket.to(c).emit("peer-connected", { role });
+
+      // If phone joins and PC is already here, tell phone too
+      if (role === "phone" && room.pc) {
+        socket.emit("peer-connected", { role: "pc" });
+      }
+      if (role === "pc" && room.phone) {
+        socket.emit("peer-connected", { role: "phone" });
       }
 
-      logger.info({ role, room: maskKey(key) }, "peer joined room");
+      logger.info({ role, code: c }, "joined room");
     });
 
+    // Phone → PC: cursor movement
     socket.on("move", ({ dx, dy }: { dx: number; dy: number }) => {
-      const data = socket.data as Record<string, string>;
-      if (data.role !== "controller") return;
-      socket.to(data.room).emit("move", { dx, dy });
+      const { code, role } = socket.data as Record<string, string>;
+      if (role !== "phone") return;
+      socket.to(code).emit("move", { dx, dy });
     });
 
-    socket.on("click", ({ button }: { button: string }) => {
-      const data = socket.data as Record<string, string>;
-      if (data.role !== "controller") return;
-      socket.to(data.room).emit("click", { button });
+    // Phone → PC: mouse click
+    socket.on("click", (type: string) => {
+      const { code, role } = socket.data as Record<string, string>;
+      if (role !== "phone") return;
+      socket.to(code).emit("click", type);
     });
 
+    // Phone → PC: scroll
     socket.on("scroll", ({ dx, dy }: { dx: number; dy: number }) => {
-      const data = socket.data as Record<string, string>;
-      if (data.role !== "controller") return;
-      socket.to(data.room).emit("scroll", { dx, dy });
+      const { code, role } = socket.data as Record<string, string>;
+      if (role !== "phone") return;
+      socket.to(code).emit("scroll", { dx, dy });
     });
 
     socket.on("disconnect", () => {
-      const data = socket.data as Record<string, string>;
-      const { room, role } = data;
-      if (room && rooms.has(room)) {
-        const r = rooms.get(room)!;
-        if (r[role as "controller" | "receiver"] === socket.id) {
-          r[role as "controller" | "receiver"] = null;
-        }
-        if (!r.controller && !r.receiver) rooms.delete(room);
-      }
+      const { code, role } = socket.data as Record<string, string>;
+      if (!code || !rooms.has(code)) return;
+
+      const room = rooms.get(code)!;
+      if (role === "pc" && room.pc === socket.id) room.pc = null;
+      if (role === "phone" && room.phone === socket.id) room.phone = null;
+
+      socket.to(code).emit("peer-disconnected", { role });
+
+      // Clean up empty rooms
+      if (!room.pc && !room.phone) rooms.delete(code);
+
+      logger.info({ role, code }, "socket disconnected");
     });
   });
 
