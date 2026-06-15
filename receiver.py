@@ -37,10 +37,13 @@ except ImportError:
 DEFAULT_RELAY = "https://60477724-e38b-40ba-8775-5d7c2639f13d-00-3owxdr5qp8mgy.picard.replit.dev"
 
 parser = argparse.ArgumentParser(description="Hand Tracker PC Receiver")
-parser.add_argument("--relay", default=DEFAULT_RELAY, help="Relay server URL")
+parser.add_argument("--relay",       default=DEFAULT_RELAY, help="Relay server URL")
+parser.add_argument("--sensitivity", type=float, default=1.5,
+                    help="Mouse sensitivity multiplier (default: 1.5). Higher = faster.")
 args = parser.parse_args()
 
-RELAY = args.relay.rstrip("/")
+RELAY       = args.relay.rstrip("/")
+SENSITIVITY = max(0.1, min(args.sensitivity, 10.0))  # clamp to sane range
 
 
 # ── Fetch code + token from relay ──────────────────────────────────────────────
@@ -66,16 +69,11 @@ def print_banner(code: str, relay: str) -> None:
     print("=" * w)
     print("  Hand Tracker — PC Receiver")
     print()
-    print(f"  Room code : {code}")
+    print(f"  Room code   : {code}")
+    print(f"  Sensitivity : {SENSITIVITY}x  (change with --sensitivity 2.0)")
     print()
-    print("  How to connect your phone:")
-    print(f"  Open this URL on your phone:")
-    # Build the invite URL assuming the frontend is on the same origin as the relay
-    # (or Vercel if deployed separately — phone just needs to open the app URL
-    #  with ?code=CODE&token=TOKEN)
+    print("  Open this URL on your phone:")
     print(f"  {relay}?code={code}&token={TOKEN}")
-    print()
-    print("  Or open your Vercel app with the same ?code=...&token=... params.")
     print()
     print("  Move mouse to any CORNER of the screen to stop (failsafe).")
     print("=" * w)
@@ -119,7 +117,7 @@ def on_peer_disconnected(_data):
 @sio.on("move")
 def on_move(data):
     try:
-        pyautogui.moveRel(data["dx"], data["dy"], duration=0)
+        pyautogui.moveRel(data["dx"] * SENSITIVITY, data["dy"] * SENSITIVITY, duration=0)
     except pyautogui.FailSafeException:
         print("Failsafe triggered. Exiting.")
         sio.disconnect()
