@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { QRCodeSVG } from "qrcode.react";
 import type { ConnectionStatus } from "../hooks/useTrackpadSocket";
 
 interface ConnectScreenProps {
@@ -71,9 +72,7 @@ export function ConnectScreen({ onConnect, status, error }: ConnectScreenProps) 
             Copy the key printed when you run the PC receiver.
           </p>
 
-          {error && (
-            <p className="connect__error">{error}</p>
-          )}
+          {error && <p className="connect__error">{error}</p>}
 
           <button
             className="connect__button"
@@ -87,11 +86,21 @@ export function ConnectScreen({ onConnect, status, error }: ConnectScreenProps) 
         <section className="connect__steps">
           <h2 className="connect__steps-title">Open on your phone</h2>
           <p className="connect__web-url">
-            Same Wi‑Fi: open{" "}
+            Same Wi‑Fi: scan the code or open{" "}
             <a className="connect__link" href={origin}>
               {origin}
             </a>
           </p>
+
+          <div className="connect__qr">
+            <QRCodeSVG
+              value={origin}
+              size={148}
+              bgColor="transparent"
+              fgColor="#f5f5f5"
+              level="M"
+            />
+          </div>
 
           <h2 className="connect__steps-title connect__steps-title--spaced">
             Setup on your PC
