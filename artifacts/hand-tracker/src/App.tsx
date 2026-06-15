@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { ConnectScreen } from "./components/ConnectScreen";
 import { Toolbar } from "./components/Toolbar";
 import { Trackpad } from "./components/Trackpad";
+import { PCReceiver } from "./components/PCReceiver";
 import { useTrackpadSocket } from "./hooks/useTrackpadSocket";
 
 const SENSITIVITY_KEY = "hand-tracker-sensitivity";
@@ -9,23 +10,15 @@ const DEFAULT_SENSITIVITY = 1.5;
 
 function App() {
   const {
-    status,
-    code,
-    role,
-    error,
-    generateCode,
-    joinWithCode,
-    disconnect,
-    sendMove,
-    sendClick,
-    sendScroll,
+    status, code, role, error, cursor, lastClick,
+    generateCode, joinWithCode, disconnect,
+    sendMove, sendClick, sendScroll,
     isReady,
   } = useTrackpadSocket();
 
   const [sensitivity, setSensitivity] = useState(DEFAULT_SENSITIVITY);
   const [scrollMode, setScrollMode] = useState(false);
 
-  // Load saved sensitivity
   useEffect(() => {
     const saved = localStorage.getItem(SENSITIVITY_KEY);
     if (saved) setSensitivity(Number(saved));
@@ -35,23 +28,28 @@ function App() {
     localStorage.setItem(SENSITIVITY_KEY, String(sensitivity));
   }, [sensitivity]);
 
-  // Auto-join if phone scanned a QR with ?code=XXXX
+  // Auto-join if phone scanned QR with ?code=XXXX
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const codeParam = params.get("code");
-    if (codeParam && status === "idle") {
-      joinWithCode(codeParam);
-    }
+    if (codeParam && status === "idle") joinWithCode(codeParam);
   }, []);
 
-  const inSession =
-    status === "connecting" ||
-    status === "waiting-phone" ||
-    status === "connected" ||
-    status === "disconnected";
+  // ── PC receiver view ───────────────────────────────────────────────
+  if (role === "pc" && status !== "idle") {
+    return (
+      <PCReceiver
+        status={status}
+        code={code}
+        cursor={cursor}
+        lastClick={lastClick}
+        onDisconnect={disconnect}
+      />
+    );
+  }
 
-  // Only show trackpad once phone is connected as phone role
-  if (inSession && role === "phone") {
+  // ── Phone trackpad view ────────────────────────────────────────────
+  if (role === "phone" && (status === "connected" || status === "waiting-phone" || status === "connecting")) {
     return (
       <main className="session">
         <Toolbar
@@ -75,6 +73,7 @@ function App() {
     );
   }
 
+  // ── Connect / home screen ──────────────────────────────────────────
   return (
     <ConnectScreen
       status={status}

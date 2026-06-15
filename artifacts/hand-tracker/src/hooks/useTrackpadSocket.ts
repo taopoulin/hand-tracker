@@ -11,60 +11,45 @@ export type ConnectionStatus =
 
 export type DeviceRole = "pc" | "phone";
 
-function resolveRelayUrl(): string {
-  // In dev (Replit), relay is served on the same origin via /ws path
-  return window.location.origin;
+export interface CursorPos { x: number; y: number }
+
+export interface TrackpadHook {
+  status: ConnectionStatus;
+  code: string;
+  role: DeviceRole | null;
+  error: string;
+  cursor: CursorPos;
+  lastClick: string;        // "left" | "right" | ""
+  generateCode: () => void;
+  joinWithCode: (code: string) => void;
+  disconnect: () => void;
+  sendMove: (dx: number, dy: number) => void;
+  sendClick: (button: string) => void;
+  sendScroll: (dx: number, dy: number) => void;
+  isReady: boolean;
 }
 
-export function useTrackpadSocket() {
+export function useTrackpadSocket(): TrackpadHook {
   const [status, setStatus] = useState<ConnectionStatus>("idle");
   const [code, setCode] = useState("");
   const [role, setRole] = useState<DeviceRole | null>(null);
   const [error, setError] = useState("");
+  const [cursor, setCursor] = useState<CursorPos>({ x: 50, y: 50 }); // % of screen
+  const [lastClick, setLastClick] = useState("");
   const socketRef = useRef<Socket | null>(null);
+  // Use refs for cursor so move handler doesn't re-close over stale state
+  const cursorRef = useRef<CursorPos>({ x: 50, y: 50 });
 
   function cleanup() {
-    if (socketRef.current) {
-      socketRef.current.disconnect();
-      socketRef.current = null;
-    }
+    socketRef.current?.disconnect();
+    socketRef.current = null;
   }
-
-  // PC: fetch a fresh code and connect as "pc"
-  const generateCode = useCallback(async () => {
-    setStatus("generating");
-    setError("");
-    try {
-      const res = await fetch("/api/room-code");
-      if (!res.ok) throw new Error("Server error");
-      const { code: newCode } = await res.json() as { code: string };
-      setCode(newCode);
-      setRole("pc");
-      connectSocket(newCode, "pc");
-    } catch {
-      setError("Could not reach the server. Is the relay running?");
-      setStatus("idle");
-    }
-  }, []);
-
-  // Phone: join an existing room by code
-  const joinWithCode = useCallback((inputCode: string) => {
-    const c = inputCode.trim().toUpperCase();
-    if (!c || c.length < 4) {
-      setError("Enter the code shown on the PC.");
-      return;
-    }
-    setError("");
-    setCode(c);
-    setRole("phone");
-    connectSocket(c, "phone");
-  }, []);
 
   function connectSocket(roomCode: string, deviceRole: DeviceRole) {
     cleanup();
     setStatus("connecting");
 
-    const socket = io(resolveRelayUrl(), {
+    const socket = io(window.location.origin, {
       path: "/ws/socket.io",
       reconnection: false,
     });
@@ -75,13 +60,35 @@ export function useTrackpadSocket() {
     });
 
     socket.on("joined", () => {
-      if (deviceRole === "pc") setStatus("waiting-phone");
-      else setStatus("waiting-phone"); // phone waits for PC to ack
+      setStatus(deviceRole === "pc" ? "waiting-phone" : "connecting");
     });
 
     socket.on("peer-connected", () => {
       setStatus("connected");
     });
+
+    socket.on("peer-disconnected", () => {
+      setStatus("disconnected");
+    });
+
+    // ── PC receives events from phone ──────────────────────────────
+    socket.on("move", ({ dx, dy }: { dx: number; dy: number }) => {
+      const W = window.innerWidth  || 1280;
+      const H = window.innerHeight || 800;
+      const next = {
+        x: Math.max(0, Math.min(100, cursorRef.current.x + (dx / W) * 100)),
+        y: Math.max(0, Math.min(100, cursorRef.current.y + (dy / H) * 100)),
+      };
+      cursorRef.current = next;
+      setCursor({ ...next });
+    });
+
+    socket.on("click", (type: string) => {
+      setLastClick(type);
+      setTimeout(() => setLastClick(""), 300);
+    });
+
+    // ──────────────────────────────────────────────────────────────
 
     socket.on("error", (msg: string) => {
       setError(msg);
@@ -91,22 +98,43 @@ export function useTrackpadSocket() {
       setRole(null);
     });
 
-    socket.on("peer-disconnected", () => {
-      setStatus("disconnected");
-    });
-
-    socket.on("disconnect", () => {
-      if (status !== "idle") setStatus("disconnected");
-    });
-
     socket.on("connect_error", () => {
-      setError("Could not reach the relay server. Check your connection.");
+      setError("Could not reach the relay server.");
       cleanup();
       setStatus("idle");
       setCode("");
       setRole(null);
     });
+
+    socket.on("disconnect", () => {
+      setStatus((s) => (s === "idle" ? "idle" : "disconnected"));
+    });
   }
+
+  const generateCode = useCallback(async () => {
+    setStatus("generating");
+    setError("");
+    try {
+      const res = await fetch("/api/room-code");
+      if (!res.ok) throw new Error();
+      const { code: c } = (await res.json()) as { code: string };
+      setCode(c);
+      setRole("pc");
+      connectSocket(c, "pc");
+    } catch {
+      setError("Could not reach the server.");
+      setStatus("idle");
+    }
+  }, []);
+
+  const joinWithCode = useCallback((inputCode: string) => {
+    const c = inputCode.trim().toUpperCase();
+    if (!c || c.length < 4) { setError("Enter the code shown on the PC."); return; }
+    setError("");
+    setCode(c);
+    setRole("phone");
+    connectSocket(c, "phone");
+  }, []);
 
   const disconnect = useCallback(() => {
     cleanup();
@@ -114,31 +142,18 @@ export function useTrackpadSocket() {
     setCode("");
     setRole(null);
     setError("");
+    cursorRef.current = { x: 50, y: 50 };
+    setCursor({ x: 50, y: 50 });
   }, []);
 
-  const sendMove = useCallback((dx: number, dy: number) => {
-    socketRef.current?.emit("move", { dx, dy });
-  }, []);
-
-  const sendClick = useCallback((button: string) => {
-    socketRef.current?.emit("click", button);
-  }, []);
-
-  const sendScroll = useCallback((dx: number, dy: number) => {
-    socketRef.current?.emit("scroll", { dx, dy });
-  }, []);
+  const sendMove   = useCallback((dx: number, dy: number) => { socketRef.current?.emit("move",   { dx, dy }); }, []);
+  const sendClick  = useCallback((b: string)              => { socketRef.current?.emit("click",  b);          }, []);
+  const sendScroll = useCallback((dx: number, dy: number) => { socketRef.current?.emit("scroll", { dx, dy }); }, []);
 
   return {
-    status,
-    code,
-    role,
-    error,
-    generateCode,
-    joinWithCode,
-    disconnect,
-    sendMove,
-    sendClick,
-    sendScroll,
+    status, code, role, error, cursor, lastClick,
+    generateCode, joinWithCode, disconnect,
+    sendMove, sendClick, sendScroll,
     isReady: status === "connected",
   };
 }
