@@ -7,7 +7,7 @@
     "build": "pnpm -r build",
     "dev": "pnpm -r dev",
     "typecheck": "pnpm -r typecheck"
-  "engines": {
+  "engines": 
     "node": ">=18.18.0"
   }
 }
