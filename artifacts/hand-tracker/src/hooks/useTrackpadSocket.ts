@@ -3,99 +3,116 @@ import { io, type Socket } from "socket.io-client";
 
 export type ConnectionStatus =
   | "idle"
+  | "generating"
+  | "waiting-phone"
   | "connecting"
-  | "waiting-pc"
   | "connected"
   | "disconnected";
 
-const PAIRING_KEY_PATTERN = /^ht_[A-Za-z0-9_-]{20,64}$/;
+export type DeviceRole = "pc" | "phone";
 
-function isValidPairingKey(key: string): boolean {
-  return PAIRING_KEY_PATTERN.test(key.trim());
-}
-
-function maskPairingKey(key: string): string {
-  const k = key.trim();
-  if (k.length <= 14) return k;
-  return `${k.slice(0, 7)}••••••••${k.slice(-4)}`;
-}
-
-function resolveWsUrl(): string {
-  const params = new URLSearchParams(window.location.search);
-  const fromQuery = params.get("ws");
-  if (fromQuery) return fromQuery;
-  // In Replit, the relay is served via /ws path on the same host
+function resolveRelayUrl(): string {
+  // In dev (Replit), relay is served on the same origin via /ws path
   return window.location.origin;
 }
 
 export function useTrackpadSocket() {
   const [status, setStatus] = useState<ConnectionStatus>("idle");
-  const [room, setRoom] = useState("");
+  const [code, setCode] = useState("");
+  const [role, setRole] = useState<DeviceRole | null>(null);
   const [error, setError] = useState("");
   const socketRef = useRef<Socket | null>(null);
 
-  const connect = useCallback((key: string) => {
-    if (!isValidPairingKey(key)) {
-      setError("Invalid pairing key. Copy the full key from your PC (starts with ht_).");
-      return;
-    }
-
-    setError("");
-    const trimmedKey = key.trim();
-    setRoom(maskPairingKey(trimmedKey));
-    setStatus("connecting");
-
-    const wsUrl = resolveWsUrl();
-    const socket = io(wsUrl, {
-      path: "/ws/socket.io",
-      reconnection: true,
-      reconnectionAttempts: 5,
-    });
-
-    socketRef.current = socket;
-
-    socket.on("connect", () => {
-      socket.emit("join", { room: trimmedKey, role: "controller" });
-    });
-
-    socket.on("join-ok", () => {
-      setStatus("waiting-pc");
-    });
-
-    socket.on("join-error", ({ message }: { message: string }) => {
-      setError(message);
-      socket.disconnect();
-      socketRef.current = null;
-      setStatus("idle");
-      setRoom("");
-    });
-
-    socket.on("peer-joined", ({ role }: { role: string }) => {
-      if (role === "receiver") {
-        setStatus("connected");
-      }
-    });
-
-    socket.on("disconnect", () => {
-      setStatus("disconnected");
-    });
-
-    socket.on("connect_error", () => {
-      setError("Could not reach the relay server. Check your connection.");
-      socket.disconnect();
-      socketRef.current = null;
-      setStatus("idle");
-      setRoom("");
-    });
-  }, []);
-
-  const disconnect = useCallback(() => {
+  function cleanup() {
     if (socketRef.current) {
       socketRef.current.disconnect();
       socketRef.current = null;
     }
+  }
+
+  // PC: fetch a fresh code and connect as "pc"
+  const generateCode = useCallback(async () => {
+    setStatus("generating");
+    setError("");
+    try {
+      const res = await fetch("/api/room-code");
+      if (!res.ok) throw new Error("Server error");
+      const { code: newCode } = await res.json() as { code: string };
+      setCode(newCode);
+      setRole("pc");
+      connectSocket(newCode, "pc");
+    } catch {
+      setError("Could not reach the server. Is the relay running?");
+      setStatus("idle");
+    }
+  }, []);
+
+  // Phone: join an existing room by code
+  const joinWithCode = useCallback((inputCode: string) => {
+    const c = inputCode.trim().toUpperCase();
+    if (!c || c.length < 4) {
+      setError("Enter the code shown on the PC.");
+      return;
+    }
+    setError("");
+    setCode(c);
+    setRole("phone");
+    connectSocket(c, "phone");
+  }, []);
+
+  function connectSocket(roomCode: string, deviceRole: DeviceRole) {
+    cleanup();
+    setStatus("connecting");
+
+    const socket = io(resolveRelayUrl(), {
+      path: "/ws/socket.io",
+      reconnection: false,
+    });
+    socketRef.current = socket;
+
+    socket.on("connect", () => {
+      socket.emit("join-room", { code: roomCode, role: deviceRole });
+    });
+
+    socket.on("joined", () => {
+      if (deviceRole === "pc") setStatus("waiting-phone");
+      else setStatus("waiting-phone"); // phone waits for PC to ack
+    });
+
+    socket.on("peer-connected", () => {
+      setStatus("connected");
+    });
+
+    socket.on("error", (msg: string) => {
+      setError(msg);
+      cleanup();
+      setStatus("idle");
+      setCode("");
+      setRole(null);
+    });
+
+    socket.on("peer-disconnected", () => {
+      setStatus("disconnected");
+    });
+
+    socket.on("disconnect", () => {
+      if (status !== "idle") setStatus("disconnected");
+    });
+
+    socket.on("connect_error", () => {
+      setError("Could not reach the relay server. Check your connection.");
+      cleanup();
+      setStatus("idle");
+      setCode("");
+      setRole(null);
+    });
+  }
+
+  const disconnect = useCallback(() => {
+    cleanup();
     setStatus("idle");
-    setRoom("");
+    setCode("");
+    setRole(null);
     setError("");
   }, []);
 
@@ -104,24 +121,24 @@ export function useTrackpadSocket() {
   }, []);
 
   const sendClick = useCallback((button: string) => {
-    socketRef.current?.emit("click", { button });
+    socketRef.current?.emit("click", button);
   }, []);
 
   const sendScroll = useCallback((dx: number, dy: number) => {
     socketRef.current?.emit("scroll", { dx, dy });
   }, []);
 
-  const isReady = status === "connected";
-
   return {
     status,
-    room,
+    code,
+    role,
     error,
-    connect,
+    generateCode,
+    joinWithCode,
     disconnect,
     sendMove,
     sendClick,
     sendScroll,
-    isReady,
+    isReady: status === "connected",
   };
 }

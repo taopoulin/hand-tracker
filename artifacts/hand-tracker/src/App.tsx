@@ -10,9 +10,11 @@ const DEFAULT_SENSITIVITY = 1.5;
 function App() {
   const {
     status,
-    room,
+    code,
+    role,
     error,
-    connect,
+    generateCode,
+    joinWithCode,
     disconnect,
     sendMove,
     sendClick,
@@ -23,6 +25,7 @@ function App() {
   const [sensitivity, setSensitivity] = useState(DEFAULT_SENSITIVITY);
   const [scrollMode, setScrollMode] = useState(false);
 
+  // Load saved sensitivity
   useEffect(() => {
     const saved = localStorage.getItem(SENSITIVITY_KEY);
     if (saved) setSensitivity(Number(saved));
@@ -32,36 +35,55 @@ function App() {
     localStorage.setItem(SENSITIVITY_KEY, String(sensitivity));
   }, [sensitivity]);
 
+  // Auto-join if phone scanned a QR with ?code=XXXX
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const codeParam = params.get("code");
+    if (codeParam && status === "idle") {
+      joinWithCode(codeParam);
+    }
+  }, []);
+
   const inSession =
     status === "connecting" ||
-    status === "waiting-pc" ||
+    status === "waiting-phone" ||
     status === "connected" ||
     status === "disconnected";
 
-  if (!inSession) {
-    return <ConnectScreen onConnect={connect} status={status} error={error} />;
+  // Only show trackpad once phone is connected as phone role
+  if (inSession && role === "phone") {
+    return (
+      <main className="session">
+        <Toolbar
+          status={status}
+          room={code}
+          onDisconnect={disconnect}
+          sensitivity={sensitivity}
+          onSensitivityChange={setSensitivity}
+          scrollMode={scrollMode}
+          onScrollModeChange={setScrollMode}
+        />
+        <Trackpad
+          sensitivity={sensitivity}
+          scrollMode={scrollMode}
+          disabled={!isReady}
+          onMove={sendMove}
+          onClick={sendClick}
+          onScroll={sendScroll}
+        />
+      </main>
+    );
   }
 
   return (
-    <main className="session">
-      <Toolbar
-        status={status}
-        room={room}
-        onDisconnect={disconnect}
-        sensitivity={sensitivity}
-        onSensitivityChange={setSensitivity}
-        scrollMode={scrollMode}
-        onScrollModeChange={setScrollMode}
-      />
-      <Trackpad
-        sensitivity={sensitivity}
-        scrollMode={scrollMode}
-        disabled={!isReady}
-        onMove={sendMove}
-        onClick={sendClick}
-        onScroll={sendScroll}
-      />
-    </main>
+    <ConnectScreen
+      status={status}
+      code={code}
+      role={role}
+      error={error}
+      onGenerateCode={generateCode}
+      onJoinWithCode={joinWithCode}
+    />
   );
 }
 
