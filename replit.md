@@ -1,36 +1,40 @@
-# [Project name]
+# Hand Tracker
 
-_Replace the heading above with the project's name, and this line with one sentence describing what this app does for users._
+A wireless trackpad app that turns your phone into a trackpad for your PC over Wi-Fi using Socket.IO.
 
 ## Run & Operate
 
-- `pnpm --filter @workspace/api-server run dev` — run the API server (port 5000)
+- `pnpm --filter @workspace/api-server run dev` — run the API/relay server (port 8080)
+- `pnpm --filter @workspace/hand-tracker run dev` — run the frontend (port 21671)
 - `pnpm run typecheck` — full typecheck across all packages
 - `pnpm run build` — typecheck + build all packages
-- `pnpm --filter @workspace/api-spec run codegen` — regenerate API hooks and Zod schemas from the OpenAPI spec
-- `pnpm --filter @workspace/db run push` — push DB schema changes (dev only)
-- Required env: `DATABASE_URL` — Postgres connection string
 
 ## Stack
 
 - pnpm workspaces, Node.js 24, TypeScript 5.9
-- API: Express 5
-- DB: PostgreSQL + Drizzle ORM
-- Validation: Zod (`zod/v4`), `drizzle-zod`
-- API codegen: Orval (from OpenAPI spec)
-- Build: esbuild (CJS bundle)
+- API: Express 5 + Socket.IO
+- Frontend: React + Vite, vanilla CSS (dark theme)
+- Build: esbuild (CJS bundle for server)
 
 ## Where things live
 
-_Populate as you build — short repo map plus pointers to the source-of-truth file for DB schema, API contracts, theme files, etc._
+- `artifacts/hand-tracker/src/` — React frontend (ConnectScreen, Toolbar, Trackpad components)
+- `artifacts/hand-tracker/src/hooks/useTrackpadSocket.ts` — Socket.IO client hook
+- `artifacts/api-server/src/socket.ts` — Socket.IO relay server logic
+- `artifacts/api-server/src/app.ts` — Express app
+- `.migration-backup/receiver.py` — Python receiver script for PC (not ported to server)
 
 ## Architecture decisions
 
-_Populate as you build — non-obvious choices a reader couldn't infer from the code (3-5 bullets)._
+- Socket.IO relay is integrated into the Express api-server (not a separate process), listening on `/ws/socket.io` path
+- The proxy routes `/ws` to the api-server so WebSocket connections work through the shared proxy
+- Frontend CSS uses vanilla CSS classes (not Tailwind) to match the original dark-theme design exactly
+- The relay server holds pairing rooms in-memory (Map) — no database needed
+- Frontend connects to the same origin via `/ws/socket.io` path
 
 ## Product
 
-_Describe the high-level user-facing capabilities of this app once they exist._
+Users open the app on their phone, enter a pairing key from their PC receiver, and the phone becomes a wireless trackpad. Supports move, scroll, left click, and right click. Features a sensitivity slider and scroll mode toggle.
 
 ## User preferences
 
@@ -38,7 +42,9 @@ _Populate as you build — explicit user instructions worth remembering across s
 
 ## Gotchas
 
-_Populate as you build — sharp edges, "always run X before Y" rules._
+- The `socket.io-client` must be in `dependencies` (not `devDependencies`) for the Vite build
+- `/ws` must be listed in the api-server's `artifact.toml` paths array for Socket.IO to work through the proxy
+- The app uses `touch-action: none` on the body to prevent scroll interference on mobile
 
 ## Pointers
 
