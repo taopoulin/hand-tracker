@@ -45,6 +45,14 @@ args = parser.parse_args()
 RELAY       = args.relay.rstrip("/")
 SENSITIVITY = max(0.1, min(args.sensitivity, 10.0))  # clamp to sane range
 
+# Remove the default 0.1s pause pyautogui adds after every call — critical for
+# smooth dragging and low-latency movement.
+pyautogui.PAUSE = 0
+pyautogui.FAILSAFE = True  # keep corner-escape as emergency stop
+
+# Drag state — set by mousedown/mouseup events
+drag_active = False
+
 
 # ── Fetch code + token from relay ──────────────────────────────────────────────
 
@@ -117,17 +125,26 @@ def on_peer_disconnected(_data):
 @sio.on("move")
 def on_move(data):
     try:
-        pyautogui.moveRel(data["dx"] * SENSITIVITY, data["dy"] * SENSITIVITY, duration=0)
+        dx = data["dx"] * SENSITIVITY
+        dy = data["dy"] * SENSITIVITY
+        pyautogui.moveRel(dx, dy, duration=0)
     except pyautogui.FailSafeException:
-        print("Failsafe triggered. Exiting.")
+        print("Failsafe triggered — move mouse away from top-left corner to resume.")
+        global drag_active
+        drag_active = False
+        pyautogui.mouseUp(button="left")
         sio.disconnect()
 
 
 @sio.on("click")
 def on_click(button: str):
     try:
-        b = button if button in ("left", "right", "middle") else "left"
-        pyautogui.click(button=b)
+        if button == "double":
+            pyautogui.doubleClick()
+        elif button in ("left", "right", "middle"):
+            pyautogui.click(button=button)
+        else:
+            pyautogui.click(button="left")
     except pyautogui.FailSafeException:
         sio.disconnect()
 
@@ -138,6 +155,42 @@ def on_scroll(data):
         clicks = -int(data.get("dy", 0) / 30)
         if clicks:
             pyautogui.scroll(clicks)
+    except pyautogui.FailSafeException:
+        sio.disconnect()
+
+
+@sio.on("mousedown")
+def on_mousedown():
+    global drag_active
+    try:
+        drag_active = True
+        pyautogui.mouseDown(button="left")
+        print("[drag] mouse button DOWN")
+    except pyautogui.FailSafeException:
+        drag_active = False
+        sio.disconnect()
+
+
+@sio.on("mouseup")
+def on_mouseup():
+    global drag_active
+    try:
+        drag_active = False
+        pyautogui.mouseUp(button="left")
+        print("[drag] mouse button UP")
+    except pyautogui.FailSafeException:
+        drag_active = False
+        sio.disconnect()
+
+
+@sio.on("zoom")
+def on_zoom(data):
+    try:
+        delta = int(data.get("delta", 0) / 15)
+        if delta:
+            pyautogui.keyDown("ctrl")
+            pyautogui.scroll(delta)
+            pyautogui.keyUp("ctrl")
     except pyautogui.FailSafeException:
         sio.disconnect()
 
